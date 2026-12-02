@@ -37,25 +37,10 @@ type containerState interface {
 }
 
 func destroy(c *Container) error {
-	// Usually, when a container init is gone, all other processes in its
-	// cgroup are killed by the kernel. This is not the case for a shared
-	// PID namespace container, which may have some processes left after
-	// its init is killed or exited.
-	//
-	// As the container without init process running is considered stopped,
-	// and destroy is supposed to remove all the container resources, we need
-	// to kill those processes here.
-	if !c.config.Namespaces.IsPrivate(configs.NEWPID) {
-		// Likely to fail when c.config.RootlessCgroups is true
-		_ = signalAllProcesses(c.cgroupManager, unix.SIGKILL)
-	}
-	if err := c.cgroupManager.Destroy(); err != nil {
-		return fmt.Errorf("unable to remove container's cgroup: %w", err)
-	}
-	if c.intelRdtManager != nil {
-		if err := c.intelRdtManager.Destroy(); err != nil {
-			return fmt.Errorf("unable to remove container's IntelRDT group: %w", err)
-		}
+	if err := cleanupContainerResources(c); err != nil {
+		// Keep state.json and the state directory on failure so a subsequent
+		// runc delete can retry the compensation and report the same error.
+		return fmt.Errorf("clean up container %q resources: %w", c.id, err)
 	}
 	if err := os.RemoveAll(c.stateDir); err != nil {
 		return fmt.Errorf("unable to remove container state dir: %w", err)

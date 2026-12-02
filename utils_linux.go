@@ -226,7 +226,14 @@ func (r *runner) run(config *specs.Process) (_ int, retErr error) {
 		// For a non-detached container, or we get an error, we
 		// should destroy the container.
 		if !detach || retErr != nil {
-			r.destroy()
+			if err := r.destroy(); err != nil {
+				cleanupErr := fmt.Errorf("container cleanup failed: %w", err)
+				if retErr == nil {
+					retErr = cleanupErr
+				} else {
+					retErr = errors.Join(retErr, cleanupErr)
+				}
+			}
 		}
 	}()
 	if err := r.checkTerminal(config); err != nil {
@@ -326,12 +333,14 @@ func (r *runner) run(config *specs.Process) (_ int, retErr error) {
 	return handler.forward(process, tty)
 }
 
-func (r *runner) destroy() {
+func (r *runner) destroy() error {
 	if r.shouldDestroy {
 		if err := r.container.Destroy(); err != nil {
-			logrus.Warn(err)
+			logrus.WithError(err).Error("failed to destroy container")
+			return err
 		}
 	}
+	return nil
 }
 
 func (r *runner) terminate(p *libcontainer.Process) {

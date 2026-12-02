@@ -22,7 +22,10 @@ func killContainer(container *libcontainer.Container) error {
 			return container.Destroy()
 		}
 	}
-	return errors.New("container init still running")
+	if err := container.Destroy(); err != nil {
+		return fmt.Errorf("container init did not exit after SIGKILL and cleanup failed: %w", err)
+	}
+	return errors.New("container init still running after SIGKILL")
 }
 
 var deleteCommand = &cli.Command{
