@@ -1055,7 +1055,10 @@ func TestParseMountOptions(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			m := parseMountOptions(tc.options)
+			m, err := parseMountOptions(tc.options)
+			if err != nil {
+				t.Fatalf("parseMountOptions(%v) returned error: %v", tc.options, err)
+			}
 			if m.Flags != tc.flags {
 				t.Errorf("expected flags %#x, got %#x", tc.flags, m.Flags)
 			}

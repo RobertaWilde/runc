@@ -28,6 +28,7 @@ import (
 	"github.com/opencontainers/runc/internal/pathrs"
 	"github.com/opencontainers/runc/internal/sys"
 	"github.com/opencontainers/runc/libcontainer/configs"
+	"github.com/opencontainers/runc/libcontainer/mountprop"
 	"github.com/opencontainers/runc/libcontainer/utils"
 )
 
@@ -193,7 +194,15 @@ func prepareRootfs(pipe *syncSocket, iConfig *initConfig) (err error) {
 		rootlessCgroups: config.RootlessCgroups,
 		cgroupns:        config.Namespaces.Contains(configs.NEWCGROUP),
 	}
-	for _, m := range config.Mounts {
+	// Model the mount points as a propagation tree and validate the topology
+	// immediately before mounting. The returned order is parent-before-child
+	// so that nested mounts and their propagation attributes are established
+	// in dependency order (a slave child's parent mount is ready first).
+	orderedMounts, err := mountprop.OrderConfigMounts(config.Mounts, config.RootPropagation)
+	if err != nil {
+		return fmt.Errorf("invalid mount propagation topology: %w", err)
+	}
+	for _, m := range orderedMounts {
 		if err := setupAndMountToRootfs(pipe, config, mountConfig, m); err != nil {
 			return err
 		}

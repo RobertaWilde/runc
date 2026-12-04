@@ -10,6 +10,7 @@ import (
 
 	"github.com/opencontainers/cgroups"
 	"github.com/opencontainers/runc/libcontainer/configs"
+	"github.com/opencontainers/runc/libcontainer/mountprop"
 	"github.com/opencontainers/runtime-spec/specs-go"
 	selinux "github.com/opencontainers/selinux/go-selinux"
 	"github.com/sirupsen/logrus"
@@ -26,6 +27,7 @@ func Validate(config *configs.Config) error {
 		memoryPolicy,
 		mountns,
 		mountsStrict,
+		ValidateMountPropagation,
 		namespaces,
 		netdevices,
 		network,
@@ -462,6 +464,20 @@ func mountsStrict(config *configs.Config) error {
 		if err := checkIDMapMounts(config, m); err != nil {
 			return fmt.Errorf("invalid mount %+v: %w", m, err)
 		}
+	}
+	return nil
+}
+
+// ValidateMountPropagation models the configured mount points as a
+// propagation tree and validates it before any mount is performed:
+// propagation modes must be known and mutually consistent, mount points must
+// not be duplicated, and a slave mount must have a ready parent mount (a
+// configured ancestor ordered before it, or the container root anchor).
+// The same tree also produces the parent-before-child mount order used by
+// the mount setup path.
+func ValidateMountPropagation(config *configs.Config) error {
+	if _, err := mountprop.ValidateConfig(config.Mounts, config.RootPropagation); err != nil {
+		return fmt.Errorf("invalid mount propagation topology: %w", err)
 	}
 	return nil
 }

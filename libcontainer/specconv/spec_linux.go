@@ -26,14 +26,14 @@ import (
 	"github.com/opencontainers/runc/internal/pathrs"
 	"github.com/opencontainers/runc/libcontainer/configs"
 	"github.com/opencontainers/runc/libcontainer/internal/userns"
+	"github.com/opencontainers/runc/libcontainer/mountprop"
 	"github.com/opencontainers/runc/libcontainer/seccomp"
 )
 
 var (
-	initMapsOnce            sync.Once
-	namespaceMapping        map[specs.LinuxNamespaceType]configs.NamespaceType
-	mountPropagationMapping map[string]int
-	recAttrFlags            map[string]struct {
+	initMapsOnce     sync.Once
+	namespaceMapping map[specs.LinuxNamespaceType]configs.NamespaceType
+	recAttrFlags     map[string]struct {
 		clear bool
 		flag  uint64
 	}
@@ -57,17 +57,6 @@ func initMaps() {
 			specs.UTSNamespace:     configs.NEWUTS,
 			specs.CgroupNamespace:  configs.NEWCGROUP,
 			specs.TimeNamespace:    configs.NEWTIME,
-		}
-
-		mountPropagationMapping = map[string]int{
-			"rprivate":    unix.MS_PRIVATE | unix.MS_REC,
-			"private":     unix.MS_PRIVATE,
-			"rslave":      unix.MS_SLAVE | unix.MS_REC,
-			"slave":       unix.MS_SLAVE,
-			"rshared":     unix.MS_SHARED | unix.MS_REC,
-			"shared":      unix.MS_SHARED,
-			"runbindable": unix.MS_UNBINDABLE | unix.MS_REC,
-			"unbindable":  unix.MS_UNBINDABLE,
 		}
 
 		mountFlags = map[string]struct {
@@ -190,9 +179,7 @@ func KnownMountOptions() []string {
 	for k := range mountFlags {
 		res = append(res, k)
 	}
-	for k := range mountPropagationMapping {
-		res = append(res, k)
-	}
+	res = append(res, mountprop.ModeNames()...)
 	for k := range recAttrFlags {
 		res = append(res, k)
 	}
@@ -437,10 +424,11 @@ func CreateLibcontainerConfig(opts *CreateOpts) (*configs.Config, error) {
 		initMaps()
 
 		if spec.Linux.RootfsPropagation != "" {
-			var exists bool
-			if config.RootPropagation, exists = mountPropagationMapping[spec.Linux.RootfsPropagation]; !exists {
-				return nil, fmt.Errorf("rootfsPropagation=%v is not supported", spec.Linux.RootfsPropagation)
+			rootPropagation, err := mountprop.ParseMode(spec.Linux.RootfsPropagation)
+			if err != nil {
+				return nil, fmt.Errorf("rootfsPropagation=%q is not supported: %w", spec.Linux.RootfsPropagation, err)
 			}
+			config.RootPropagation = rootPropagation.Flags()
 			if config.NoPivotRoot && (config.RootPropagation&unix.MS_PRIVATE != 0) {
 				return nil, errors.New("rootfsPropagation of [r]private is not safe without pivot_root")
 			}
@@ -639,7 +627,10 @@ func toConfigIDMap(specMaps []specs.LinuxIDMapping) []configs.IDMap {
 }
 
 func createLibcontainerMount(cwd string, m specs.Mount) (*configs.Mount, error) {
-	mnt := parseMountOptions(m.Options)
+	mnt, err := parseMountOptions(m.Options)
+	if err != nil {
+		return nil, err
+	}
 
 	mnt.Destination = m.Destination
 	mnt.Source = m.Source
@@ -1127,7 +1118,11 @@ func setupUserNamespace(spec *specs.Spec, config *configs.Config) error {
 
 // parseMountOptions parses options and returns a configs.Mount
 // structure with fields that depends on options set accordingly.
-func parseMountOptions(options []string) *configs.Mount {
+//
+// Propagation mode tokens are parsed by libcontainer/mountprop, which also
+// rejects illegal combinations (for example "shared" together with
+// "private") instead of silently letting the last option win.
+func parseMountOptions(options []string) (*configs.Mount, error) {
 	var (
 		data                   []string
 		m                      configs.Mount
@@ -1148,8 +1143,8 @@ func parseMountOptions(options []string) *configs.Mount {
 				m.Flags |= f.flag
 				m.ClearedFlags &= ^f.flag
 			}
-		} else if f, exists := mountPropagationMapping[o]; exists && f != 0 {
-			m.PropagationFlags = append(m.PropagationFlags, f)
+		} else if propagation, perr := mountprop.ParseMode(o); perr == nil && propagation.IsSet() {
+			m.PropagationFlags = append(m.PropagationFlags, propagation.Flags())
 		} else if f, exists := recAttrFlags[o]; exists {
 			if f.clear {
 				recAttrClr |= f.flag
@@ -1182,7 +1177,12 @@ func parseMountOptions(options []string) *configs.Mount {
 			Attr_clr: recAttrClr,
 		}
 	}
-	return &m
+	// Canonicalize the propagation flags and reject mutually exclusive
+	// states requested for the same mount.
+	if _, err := mountprop.MergeFlags(m.PropagationFlags); err != nil {
+		return nil, fmt.Errorf("invalid mount propagation options %v: %w", options, err)
+	}
+	return &m, nil
 }
 
 func SetupSeccomp(config *specs.LinuxSeccomp) (*configs.Seccomp, error) {
