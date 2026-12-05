@@ -148,17 +148,19 @@ func (l *linuxSetnsInit) Init() error {
 		return fmt.Errorf("close log pipe: %w", err)
 	}
 
-	// Close all file descriptors we are not passing to the container. This is
-	// necessary because the execve target could use internal runc fds as the
-	// execve path, potentially giving access to binary files from the host
-	// (which can then be opened by container processes, leading to container
-	// escapes). Note that because this operation will close any open file
-	// descriptors that are referenced by (*os.File) handles from underneath
-	// the Go runtime, we must not do any file operations after this point
-	// (otherwise the (*os.File) finaliser could close the wrong file). See
-	// CVE-2024-21626 for more information as to why this protection is
-	// necessary.
-	if err := utils.UnsafeCloseFrom(l.config.PassedFilesCount + 3); err != nil {
+	// Close every inherited file descriptor except the whitelisted set that
+	// is passed to the container. This is necessary because the execve target
+	// could use internal runc fds as the execve path, potentially giving
+	// access to binary files from the host. The table also verifies the close
+	// state instead of relying on FD_CLOEXEC alone, which catches descriptors
+	// that were explicitly marked as not close-on-exec. See CVE-2024-21626.
+	//
+	// Note that closing descriptors referenced by (*os.File) handles from
+	// underneath the Go runtime is unsafe, so no file operations are done
+	// after this point.
+	fdTable := utils.NewFDInheritanceTable("runc setns init", nil)
+	fdTable.WhitelistRange(3, l.config.PassedFilesCount)
+	if err := fdTable.FilterAndVerify(3); err != nil {
 		return err
 	}
 	return linux.Exec(name, l.config.Args, l.config.Env)
