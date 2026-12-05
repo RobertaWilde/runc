@@ -10,6 +10,7 @@ import (
 
 	"github.com/opencontainers/cgroups"
 	"github.com/opencontainers/runc/libcontainer/configs"
+	"github.com/opencontainers/runc/libcontainer/restrictions"
 	"github.com/opencontainers/runtime-spec/specs-go"
 	selinux "github.com/opencontainers/selinux/go-selinux"
 	"github.com/sirupsen/logrus"
@@ -29,6 +30,7 @@ func Validate(config *configs.Config) error {
 		namespaces,
 		netdevices,
 		network,
+		ruleInheritance,
 		rootfs,
 		rootlessEUIDCheck,
 		scheduler,
@@ -50,6 +52,16 @@ func Validate(config *configs.Config) error {
 		if err := c(config); err != nil {
 			logrus.WithError(err).Warn("configuration")
 		}
+	}
+	return nil
+}
+
+func ruleInheritance(config *configs.Config) error {
+	if len(config.RuleLayers) == 0 {
+		return nil
+	}
+	if err := restrictions.ValidateInheritance(config.RuleLayers); err != nil {
+		return fmt.Errorf("restriction rules: %w", err)
 	}
 	return nil
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/opencontainers/runc/libcontainer/configs"
 	"github.com/opencontainers/runc/libcontainer/exeseal"
 	"github.com/opencontainers/runc/libcontainer/intelrdt"
+	"github.com/opencontainers/runc/libcontainer/restrictions"
 	"github.com/opencontainers/runc/libcontainer/utils"
 )
 
@@ -158,6 +159,9 @@ func (c *Container) Stats() (*Stats, error) {
 func (c *Container) Set(config configs.Config) error {
 	c.m.Lock()
 	defer c.m.Unlock()
+	if err := validateRuleInheritance(&config); err != nil {
+		return err
+	}
 	status, err := c.currentStatus()
 	if err != nil {
 		return err
@@ -188,6 +192,16 @@ func (c *Container) Set(config configs.Config) error {
 	c.config = &config
 	_, err = c.updateState(nil)
 	return err
+}
+
+func validateRuleInheritance(config *configs.Config) error {
+	if len(config.RuleLayers) == 0 {
+		return nil
+	}
+	if err := restrictions.ValidateInheritance(config.RuleLayers); err != nil {
+		return fmt.Errorf("restriction rules: %w", err)
+	}
+	return nil
 }
 
 // Start starts a process inside the container. Returns error if process fails
@@ -317,6 +331,9 @@ func (c *Container) postStart() (retErr error) {
 }
 
 func (c *Container) start(process *Process) (retErr error) {
+	if err := validateRuleInheritance(c.config); err != nil {
+		return err
+	}
 	if c.config.Cgroups.Resources.SkipDevices {
 		return errors.New("can't start container with SkipDevices set")
 	}

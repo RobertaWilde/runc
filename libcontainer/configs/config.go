@@ -17,6 +17,7 @@ import (
 
 	"github.com/opencontainers/cgroups"
 	devices "github.com/opencontainers/cgroups/devices/config"
+	"github.com/opencontainers/runc/libcontainer/restrictions"
 	"github.com/opencontainers/runtime-spec/specs-go"
 )
 
@@ -191,6 +192,13 @@ type Config struct {
 	// A number of rules are given, each having an action to be taken if a syscall matches it.
 	// A default action to be taken if no rules match is also given.
 	Seccomp *Seccomp `json:"seccomp,omitempty"`
+
+	// RuleLayers is an optional restriction inheritance chain. Layers are
+	// ordered from the root policy to the leaf policy, and every rule in a
+	// child layer must be covered by a rule in its immediate parent layer.
+	// Rules use the same representation as cgroup device rules. Validation
+	// happens before any rule is applied.
+	RuleLayers []restrictions.Layer `json:"rule_layers,omitempty"`
 
 	// NoNewPrivileges controls whether processes in the container can gain additional privileges.
 	NoNewPrivileges bool `json:"no_new_privileges,omitempty"`
