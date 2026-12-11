@@ -10,8 +10,10 @@ function setup() {
 function teardown() {
 	[ ! -v ROOT ] && return 0 # nothing to teardown
 
-	# XXX runc does not unmount a container which
-	# shares mount namespace with the host.
+	# Best-effort cleanup in case a container still has a rootfs mount
+	# (for example when a test failed before runc could destroy it).
+	# runc itself unmounts a container sharing the host mount namespace
+	# during destroy, so this is normally a no-op.
 	umount -R --lazy "$ROOT"/bundle/rootfs
 
 	teardown_bundle

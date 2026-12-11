@@ -1,0 +1,17 @@
+{
+  "root": "/home/dev/feedback/uid80386",
+  "B": "/home/dev/feedback/uid80386",
+  "sha": "d70d5c4474e5f7545dcd4f5d4a059a3a9713556f",
+  "wslDistro": "Ubuntu-26.04",
+  "source": {
+    "owner": "opencontainers",
+    "repo": "runc",
+    "sha": "d70d5c4474e5f7545dcd4f5d4a059a3a9713556f"
+  },
+  "fork": {
+    "owner": "RobertaWilde",
+    "repo": "runc",
+    "cloneUrl": "https://github.com/RobertaWilde/runc.git"
+  },
+  "at": "2026-12-10T23:46:12.373Z"
+}

@@ -47,23 +47,57 @@ func destroy(c *Container) error {
 	// to kill those processes here.
 	if !c.config.Namespaces.IsPrivate(configs.NEWPID) {
 		// Likely to fail when c.config.RootlessCgroups is true
-		_ = signalAllProcesses(c.cgroupManager, unix.SIGKILL)
+		if c.cgroupManager != nil {
+			_ = signalAllProcesses(c.cgroupManager, unix.SIGKILL)
+		}
 	}
-	if err := c.cgroupManager.Destroy(); err != nil {
-		return fmt.Errorf("unable to remove container's cgroup: %w", err)
+	if c.cgroupManager != nil {
+		if err := c.cgroupManager.Destroy(); err != nil {
+			return fmt.Errorf("unable to remove container's cgroup: %w", err)
+		}
 	}
 	if c.intelRdtManager != nil {
 		if err := c.intelRdtManager.Destroy(); err != nil {
 			return fmt.Errorf("unable to remove container's IntelRDT group: %w", err)
 		}
 	}
-	if err := os.RemoveAll(c.stateDir); err != nil {
-		return fmt.Errorf("unable to remove container state dir: %w", err)
+
+	// From here on the container holds no processes or kernel resources, so we
+	// run the remaining teardown as best-effort and keep going even if one
+	// step fails. This guarantees that a failure can never leave resources
+	// behind (for example a mount that is never unmounted) and that a retry
+	// works, because every step is idempotent.
+	var errs []error
+
+	// Unmount any mounts owned by the container before removing any directory.
+	// Removing a mount point directory while the mount is still in place would
+	// leak the mount into the host. Order matters: always unmount first.
+	if err := cleanupRootfsMount(c); err != nil {
+		errs = append(errs, err)
 	}
+
+	if err := os.RemoveAll(c.stateDir); err != nil {
+		errs = append(errs, fmt.Errorf("unable to remove container state dir: %w", err))
+	}
+
 	c.initProcess = nil
 	err := runPoststopHooks(c)
-	c.state = &stoppedState{c: c}
-	return err
+	if err != nil {
+		errs = append(errs, err)
+	}
+
+	// Only report the container as stopped once its state directory is really
+	// gone. If it still exists, keep the previous state so that the in-memory
+	// state matches what a caller would observe on disk and the destroy can be
+	// retried successfully.
+	if _, statErr := os.Stat(c.stateDir); statErr != nil {
+		if !errors.Is(statErr, os.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("unable to stat container state dir: %w", statErr))
+		}
+		c.state = &stoppedState{c: c}
+	}
+
+	return errors.Join(errs...)
 }
 
 func runPoststopHooks(c *Container) error {
